@@ -11,6 +11,7 @@ import {
   setMemberStatusAction,
 } from "@/lib/actions";
 import type { GlobalRole, MemberStatus } from "@/lib/types";
+import { describeBlockers } from "@/lib/member-deletion";
 
 /*
   `PersonOption` and `LEAD_GROUPS` lived here, for the grouped "reports to"
@@ -261,6 +262,7 @@ export function MemberAdminControls({
   canSetRole,
   canSetStatus,
   canDelete,
+  deleteBlockedBecause = [],
 }: {
   memberId: string;
   memberName: string;
@@ -268,8 +270,17 @@ export function MemberAdminControls({
   status: MemberStatus;
   canSetRole: boolean;
   canSetStatus: boolean;
-  /** Co-Lead only, and never their own record. */
+  /**
+   * Co-Lead only, never their own record, AND only while they have nothing in
+   * the app — see `lib/member-deletion.ts`. Already both, decided server-side.
+   */
   canDelete: boolean;
+  /**
+   * Why Delete is NOT offered, when the viewer could otherwise delete. Shown as
+   * one quiet line, because a control that silently vanishes reads as a bug —
+   * and the honest answer ("they have logged work") points at Deactivate.
+   */
+  deleteBlockedBecause?: string[];
 }) {
   const [open, setOpen] = useState(false);
 
@@ -363,30 +374,30 @@ export function MemberAdminControls({
 
       {canDelete ? (
         <DeleteMemberControl memberId={memberId} memberName={memberName} />
+      ) : deleteBlockedBecause.length > 0 ? (
+        <p className="border-line text-ink-muted mt-3 border-t pt-3 text-xs">
+          Can&apos;t be deleted — {memberName.split(" ")[0]}{" "}
+          {describeBlockers(deleteBlockedBecause)}. Deactivate instead; that
+          keeps their record.
+        </p>
       ) : null}
     </div>
   );
 }
 
 /**
- * Delete a record outright. Co-Leads only, and never your own.
+ * Delete somebody's record outright, profile and login both.
  *
- * ---------------------------------------------------------------------------
- * This is not "somebody left the club"
- * ---------------------------------------------------------------------------
+ * Only ever rendered when `deletionBlockers` came back empty — no deliverables,
+ * no logged work, no projects, nothing started, no division, no check-ins, and
+ * not leadership. So there is nothing here to warn about losing, and no
+ * override: the box that used to let a Co-Lead delete somebody WITH history
+ * "for a duplicate profile" is gone, because a duplicate has nothing on it and
+ * gets here without one.
  *
- * Deactivating is that, and it keeps their history — which is the standing
- * rule and stays. This is for a **broken row**, and the commonest by far is a
- * duplicate: somebody is invited as one address, signs in with another, and
- * the trigger that links invites to accounts finds no match and creates a
- * second inactive profile. One person, two records, one of which can never be
- * signed in to and clutters every picker in the app.
- *
- * Deactivating that row would leave it on the roster forever, marked as though
- * a real person had left.
- *
- * Two steps, and the second one names what will be lost, because the guard the
- * force flag overrides is the one protecting real work.
+ * Still two steps. Removing the login means they cannot sign in to this
+ * profile again — a later sign-in starts them over on the waiting list — and a
+ * one-click delete next to Done is how the wrong row gets removed.
  */
 function DeleteMemberControl({
   memberId,
@@ -396,7 +407,6 @@ function DeleteMemberControl({
   memberName: string;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const [force, setForce] = useState(false);
 
   if (!confirming) {
     return (
@@ -405,11 +415,10 @@ function DeleteMemberControl({
           onClick={() => setConfirming(true)}
           className="text-ink-muted hover:text-risk-fg text-sm font-semibold"
         >
-          Delete record
+          Delete profile
         </button>
         <span className="text-ink-muted text-xs">
-          For a duplicate or broken profile. To remove someone who left, use
-          Deactivate — that keeps their history.
+          Only offered because they have nothing in the app yet.
         </span>
       </div>
     );
@@ -418,42 +427,23 @@ function DeleteMemberControl({
   return (
     <div className="border-line mt-3 border-t pt-3">
       <p className="text-ink text-sm font-semibold">
-        Delete {memberName}&apos;s record permanently?
+        Delete {memberName}&apos;s profile?
       </p>
       <p className="text-ink-muted mt-1 text-xs">
-        Their project memberships, hours, check-ins, trainings and requests go
-        with it. Anyone reporting to them moves up to {memberName}&apos;s own
-        Lead rather than being orphaned. Refused if they&apos;re the primary PL
-        of anything — hand those over first.
+        Removes their profile and their Google login. If they sign in again
+        they&apos;ll show up on the waiting list as somebody new.
       </p>
-
-      <label className="text-ink-soft mt-2 flex items-start gap-2 text-xs">
-        <input
-          type="checkbox"
-          checked={force}
-          onChange={(e) => setForce(e.target.checked)}
-          className="mt-0.5"
-        />
-        <span>
-          They have signed-off work or submitted check-ins, and I still want to
-          delete it. Only tick this for a duplicate profile — for a real person
-          it erases their record from the club&apos;s history.
-        </span>
-      </label>
 
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <ActionButton
           action={deleteMemberAction}
-          fields={{ memberId, force: force ? "yes" : "no" }}
+          fields={{ memberId }}
           label="Yes, delete it"
           pendingLabel="Deleting…"
           tone="danger"
         />
         <button
-          onClick={() => {
-            setConfirming(false);
-            setForce(false);
-          }}
+          onClick={() => setConfirming(false)}
           className="text-ink-muted hover:text-ink text-sm font-semibold"
         >
           Keep it

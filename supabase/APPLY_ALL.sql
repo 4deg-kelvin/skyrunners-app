@@ -10,7 +10,7 @@
 --
 -- Afterwards, verify from the repo with:  npm run db:check
 --
--- Sources: 0001_core_schema.sql, 0002_deliverables_terms_commitment.sql, 0003_join_requests.sql, 0004_rls_policies.sql, 0005_profile_provisioning.sql, 0006_bootstrap_co_lead.sql, 0007_updates_artifacts_events.sql, 0008_migration_ledger_and_review_rls.sql, 0009_deliverable_signoff.sql, 0010_deliverable_signoff_columns.sql, 0011_second_co_lead.sql, 0012_capture_google_avatar.sql, 0013_write_gaps.sql, 0014_division_archive_and_project_notices.sql, 0015_help_requests.sql, 0016_update_entry_responses.sql, 0017_trainings_and_access.sql, 0018_calendar.sql, 0019_profile_delete_policy.sql, 0020_commitment_tiers.sql, 0021_backfill_project_start_dates.sql, 0022_delete_cascade_policies.sql, 0023_re_paused_notice.sql, 0024_event_rsvp_policies.sql, 0025_discord_user_id.sql, 0026_discord_verified.sql, 0027_checkin_reminders.sql, 0028_deliverable_todos.sql, 0029_checkin_late_notice.sql, 0030_discord_invite_url.sql, 0031_advisor_role.sql, 0032_project_advisors.sql, 0033_member_requests.sql, 0034_artifact_write_policies.sql, 0035_storage_buckets.sql, 0036_mcp_tokens.sql, 0037_daily_digest.sql, 0038_guide_blocks.sql, 0039_remove_hours.sql, 0040_deadline_changes.sql, 0041_calendar_feeds.sql, 0042_deliverable_deadline_changes.sql, 0043_recurring_events.sql, 0044_advisor_profiles.sql, 0045_work_log_replies.sql, 0046_catalogue_verifiers.sql, 0047_reporting_chain_comments.sql, 0048_views_respect_rls.sql, 0049_fix_work_logs_policy.sql, 0050_no_private_notes.sql, 0051_profile_write_guards.sql, 0052_inherited_project_authority.sql, 0053_rsvp_write_guard.sql, 0054_profiles_skills_default.sql, 0055_dependencies.sql, 0056_project_may_wait_on_deliverable.sql, 0057_project_milestones.sql
+-- Sources: 0001_core_schema.sql, 0002_deliverables_terms_commitment.sql, 0003_join_requests.sql, 0004_rls_policies.sql, 0005_profile_provisioning.sql, 0006_bootstrap_co_lead.sql, 0007_updates_artifacts_events.sql, 0008_migration_ledger_and_review_rls.sql, 0009_deliverable_signoff.sql, 0010_deliverable_signoff_columns.sql, 0011_second_co_lead.sql, 0012_capture_google_avatar.sql, 0013_write_gaps.sql, 0014_division_archive_and_project_notices.sql, 0015_help_requests.sql, 0016_update_entry_responses.sql, 0017_trainings_and_access.sql, 0018_calendar.sql, 0019_profile_delete_policy.sql, 0020_commitment_tiers.sql, 0021_backfill_project_start_dates.sql, 0022_delete_cascade_policies.sql, 0023_re_paused_notice.sql, 0024_event_rsvp_policies.sql, 0025_discord_user_id.sql, 0026_discord_verified.sql, 0027_checkin_reminders.sql, 0028_deliverable_todos.sql, 0029_checkin_late_notice.sql, 0030_discord_invite_url.sql, 0031_advisor_role.sql, 0032_project_advisors.sql, 0033_member_requests.sql, 0034_artifact_write_policies.sql, 0035_storage_buckets.sql, 0036_mcp_tokens.sql, 0037_daily_digest.sql, 0038_guide_blocks.sql, 0039_remove_hours.sql, 0040_deadline_changes.sql, 0041_calendar_feeds.sql, 0042_deliverable_deadline_changes.sql, 0043_recurring_events.sql, 0044_advisor_profiles.sql, 0045_work_log_replies.sql, 0046_catalogue_verifiers.sql, 0047_reporting_chain_comments.sql, 0048_views_respect_rls.sql, 0049_fix_work_logs_policy.sql, 0050_no_private_notes.sql, 0051_profile_write_guards.sql, 0052_inherited_project_authority.sql, 0053_rsvp_write_guard.sql, 0054_profiles_skills_default.sql, 0055_dependencies.sql, 0056_project_may_wait_on_deliverable.sql, 0057_project_milestones.sql, 0058_delete_orphaned_login.sql, 0059_login_cleanup_not_anon.sql
 
 
 -- ==========================================================================
@@ -6631,4 +6631,132 @@ on conflict (version) do nothing;
 
 -- ==========================================================================
 -- END 0057_project_milestones.sql
+-- ==========================================================================
+
+
+-- ==========================================================================
+-- BEGIN 0058_delete_orphaned_login.sql
+-- ==========================================================================
+
+-- ===========================================================================
+-- 0058 — remove the Google login of somebody whose profile has been deleted
+-- ===========================================================================
+--
+-- `deleteMember` removes a `profiles` row. On its own that STRANDS the person:
+-- their `auth.users` row survives, and `handle_new_auth_user` (0005) fires only
+-- on INSERT into auth.users — i.e. the first sign-in ever. So the next time
+-- they sign in they have a login and no profile, and land on /auth/no-profile,
+-- whose only control is "sign in with a different account". The exact dead end
+-- 0005 was written to remove.
+--
+-- Deleting the auth row as well means a later sign-in IS a first sign-in
+-- again: the trigger creates a fresh INACTIVE profile, they land on
+-- /auth/inactive, and a Lead sees them on the waiting list. That is the
+-- behaviour the club asked for when it asked to Decline people — declined, not
+-- banned.
+--
+-- ---------------------------------------------------------------------------
+-- Why a function, and why it is safe to grant
+-- ---------------------------------------------------------------------------
+--
+-- Deleting from `auth.users` needs privileges no member has, and there is no
+-- RLS path to it. The alternative was the service-role key inside a Server
+-- Action, which `lib/supabase/admin.ts` forbids for good reason: that key
+-- bypasses every policy in the database, and a Server Action runs as a member.
+--
+-- So the privilege lives here instead, and it is deliberately NARROW. It can
+-- only remove a login whose profile is ALREADY GONE. Every decision about WHO
+-- may be deleted — leadership protected, anybody with history refused — stays
+-- in `deletionBlockers` and `deleteMember`, which run first. This function
+-- cannot be used to lock out a live member, because a live member has a
+-- profile and is refused below.
+--
+-- `search_path` is pinned, as every SECURITY DEFINER function should be, so a
+-- caller cannot shadow `profiles` or `auth.users` with objects of their own.
+-- ===========================================================================
+
+create or replace function delete_orphaned_login(target uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+begin
+  if not auth_is_co_lead() then
+    raise exception 'Only a Co-Lead can remove a login.'
+      using errcode = '42501';
+  end if;
+
+  if target = auth.uid() then
+    raise exception 'You cannot remove your own login.'
+      using errcode = '42501';
+  end if;
+
+  if exists (select 1 from public.profiles where id = target) then
+    raise exception 'That person still has a profile, so their login stays.'
+      using errcode = '42501';
+  end if;
+
+  delete from auth.users where id = target;
+end;
+$$;
+
+revoke all on function delete_orphaned_login(uuid) from public;
+grant execute on function delete_orphaned_login(uuid) to authenticated;
+
+comment on function delete_orphaned_login(uuid) is
+  'Removes the auth.users row of a person whose profile was already deleted, so a later sign-in creates a fresh inactive profile instead of dead-ending on /auth/no-profile. Co-Lead only, never yourself, and refuses while a profile exists — WHO may be deleted is decided in lib/member-deletion.ts, not here.';
+
+insert into schema_migrations (version)
+values ('0058_delete_orphaned_login')
+on conflict (version) do nothing;
+
+
+-- ==========================================================================
+-- END 0058_delete_orphaned_login.sql
+-- ==========================================================================
+
+
+-- ==========================================================================
+-- BEGIN 0059_login_cleanup_not_anon.sql
+-- ==========================================================================
+
+-- ===========================================================================
+-- 0059 — `delete_orphaned_login` must not be callable anonymously
+-- ===========================================================================
+--
+-- 0058 ended with
+--
+--     revoke all on function delete_orphaned_login(uuid) from public;
+--     grant execute on function delete_orphaned_login(uuid) to authenticated;
+--
+-- and checked in production afterwards, `anon` could STILL execute it.
+-- Supabase sets default privileges that grant EXECUTE on every new function in
+-- `public` to `anon` and `authenticated` DIRECTLY — not through PUBLIC — so
+-- revoking from PUBLIC removes nothing those direct grants gave. PostgREST then
+-- exposes the function at /rest/v1/rpc/delete_orphaned_login to anybody
+-- holding the publishable key.
+--
+-- It was not exploitable: the first thing the function does is
+-- `auth_is_co_lead()`, which is false with no session, and the refusal was
+-- verified live. But "the guard inside holds" is not a reason to leave a
+-- function that deletes logins on an anonymous endpoint — the same lesson as
+-- the views in 0048, where every policy was correct and the exposure was
+-- still real. A second layer costs one line.
+--
+-- **The general trap, for the next SECURITY DEFINER function here:** in
+-- Supabase, `revoke ... from public` is not enough. Revoke from `anon` by
+-- name, then check `has_function_privilege('anon', ...)` rather than reading
+-- the migration and assuming.
+-- ===========================================================================
+
+revoke execute on function delete_orphaned_login(uuid) from anon;
+
+insert into schema_migrations (version)
+values ('0059_login_cleanup_not_anon')
+on conflict (version) do nothing;
+
+
+-- ==========================================================================
+-- END 0059_login_cleanup_not_anon.sql
 -- ==========================================================================

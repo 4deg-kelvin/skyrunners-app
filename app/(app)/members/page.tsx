@@ -30,9 +30,27 @@ export default async function MembersPage() {
     second row that also never links.
   */
   const lockedOut = roster.filter(({ member }) => member.status !== "active");
-  const waitingForActivation = lockedOut
-    .filter(({ member }) => member.lastActiveAt)
-    .map(({ member }) => member);
+  const waitingRows = lockedOut.filter(({ member }) => member.lastActiveAt);
+  const waitingForActivation = waitingRows.map(({ member }) => member);
+
+  /*
+    Who on the waiting list can be DECLINED — the same rule as Delete, because
+    declining IS deleting: it removes the profile and the login, so a later
+    sign-in starts them over as somebody waiting.
+
+    Somebody waiting who already HAS history (deactivated after doing real work)
+    is not offered it. Leaving them inactive is already "not let in", and
+    declining would erase what they did.
+  */
+  const declinable = new Set(
+    waitingRows
+      .filter(
+        ({ member, deletionBlockers }) =>
+          can.deleteMember(viewer.actor, member.id) &&
+          deletionBlockers.length === 0
+      )
+      .map(({ member }) => member.id)
+  );
   const neverSignedIn = roster
     .filter(({ member }) => !member.lastActiveAt && member.status !== "alumni")
     .map(({ member }) => member);
@@ -66,6 +84,7 @@ export default async function MembersPage() {
       {mayInvite ? (
         <AccessIssues
           waitingForActivation={waitingForActivation}
+          declinable={declinable}
           neverSignedIn={neverSignedIn}
         />
       ) : null}
@@ -83,6 +102,7 @@ export default async function MembersPage() {
                 reCount,
                 deliverablesCompleted,
                 overdueDeliverables,
+                deletionBlockers,
               }) => (
                 // A div, not a Link. The card now holds admin controls, and
                 // buttons cannot be nested inside an anchor — the name below
@@ -219,7 +239,21 @@ export default async function MembersPage() {
                             viewer.graph,
                             member.id
                           )}
-                          canDelete={can.deleteMember(viewer.actor, member.id)}
+                          /*
+                            Offered only when the operation would accept it.
+                            Permission says WHO may delete (a Co-Lead, never
+                            themselves); the blockers say WHOM. Both have to
+                            pass, or the button is a dead control.
+                          */
+                          canDelete={
+                            can.deleteMember(viewer.actor, member.id) &&
+                            deletionBlockers.length === 0
+                          }
+                          deleteBlockedBecause={
+                            can.deleteMember(viewer.actor, member.id)
+                              ? deletionBlockers
+                              : []
+                          }
                         />
                       </div>
                     </div>

@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { TriangleAlert, UserCheck, UserX } from "lucide-react";
 
-import { AdmitMemberForm } from "@/components/forms/admit-member";
+import {
+  AdmitMemberForm,
+  DeclineMemberForm,
+} from "@/components/forms/admit-member";
 import { Badge } from "./badge";
 import { SectionLabel } from "./section-label";
 import type { Member } from "@/lib/types";
@@ -34,10 +37,17 @@ import type { Member } from "@/lib/types";
  */
 export function AccessIssues({
   waitingForActivation,
+  declinable = new Set(),
   neverSignedIn,
 }: {
   /** Signed in at least once, but not active. One click away. */
   waitingForActivation: Member[];
+  /**
+   * Which of them may be DECLINED, decided on the server by the same rule
+   * `deleteMember` enforces. A Server Component prop, so a `Set` is fine here;
+   * the button underneath is only ever handed the id.
+   */
+  declinable?: Set<string>;
   /** A row that has never been signed in to. Usually a wrong email. */
   neverSignedIn: Member[];
 }) {
@@ -61,7 +71,9 @@ export function AccessIssues({
             <p className="text-ink-soft mt-1 text-sm">
               They&apos;re stuck on the &ldquo;account inactive&rdquo; screen.
               One click gives them the whole app. Any Lead can do this, not just
-              a Co-Lead — you sent them the link, you can finish the job.
+              a Co-Lead — you sent them the link, you can finish the job. A
+              Co-Lead can Decline instead, which removes them; if they sign in
+              again they&apos;ll come back here.
             </p>
 
             <div className="mt-3 space-y-2">
@@ -81,7 +93,15 @@ export function AccessIssues({
                       {m.email}
                     </span>
                   </span>
-                  <AdmitMemberForm memberId={m.id} memberName={m.fullName} />
+                  <span className="flex flex-wrap items-center gap-1">
+                    {declinable.has(m.id) ? (
+                      <DeclineMemberForm
+                        memberId={m.id}
+                        memberName={m.fullName}
+                      />
+                    ) : null}
+                    <AdmitMemberForm memberId={m.id} memberName={m.fullName} />
+                  </span>
                 </div>
               ))}
             </div>

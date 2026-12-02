@@ -33,6 +33,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { getViewer } from "@/lib/data/viewer";
+import { deleteOrphanedLogin } from "@/lib/supabase/logins";
 import { can, isCoLead } from "@/lib/permissions";
 import {
   catalogueVerifiers,
@@ -1065,14 +1066,37 @@ async function deleteMemberAction$impl(
     // From the session. The operation refuses self-deletion independently, but
     // it can only do that if it's told who is asking.
     actorId: viewer.member.id,
-    // Only a Co-Lead reaches here at all, and the history guard is the one
-    // they're allowed to override — it exists to stop an accident, not to stop
-    // them.
-    force: String(formData.get("force") ?? "") === "yes",
   });
+  if (!result.ok) return toResult(result, "");
 
-  if (result.ok) refresh();
-  return toResult(result, "Record deleted.");
+  /*
+    Then the login, and only then.
+
+    `delete_orphaned_login` refuses while a profile exists — that is what stops
+    it locking out a live member — so it can only run once the profile is gone.
+    Without it the person is stranded: their next sign-in finds a login with no
+    profile and dead-ends on /auth/no-profile. With it, a later sign-in is a
+    first sign-in again and they reappear on the waiting list, which is what
+    "declined, not banned" means.
+
+    If this step fails the profile is still deleted, and saying "removed" would
+    hide the one consequence that matters, so the message says what is left.
+  */
+  const login = await deleteOrphanedLogin(memberId);
+  refresh();
+
+  if (!login.ok) {
+    return {
+      ok: true,
+      message:
+        "Removed from the roster, but their Google login couldn't be cleared — if they sign in again they'll see an error page instead of the waiting list. Worth telling whoever runs the database.",
+    };
+  }
+  return {
+    ok: true,
+    message:
+      "Removed. If they sign in again they'll show up on the waiting list.",
+  };
 }
 
 /*

@@ -50,6 +50,7 @@ import {
   wouldCycle,
 } from "../dependencies.ts";
 import { repeatProblem } from "../calendar/recurrence.ts";
+import { deletionBlockers, describeBlockers } from "../member-deletion.ts";
 import { DEFAULT_EVENT_IMPORTANCE } from "../types.ts";
 import type {
   ArtifactKind,
@@ -3558,20 +3559,20 @@ export async function createTeam(input: {
  * The guards
  * ---------------------------------------------------------------------------
  *
- * Same shape as `deleteProject`: refuse anything with real history unless a
- * Co-Lead explicitly overrides, and never allow the two lock-outs.
+ * The rule is `deletionBlockers` in `lib/member-deletion.ts`: nobody with
+ * anything in the app, and nobody in leadership, whatever they have done. The
+ * same function decides whether the Delete and Decline buttons are offered at
+ * all, so the UI and this refusal cannot disagree about who qualifies.
+ *
+ * There is NO override any more. `force` used to let a Co-Lead delete somebody
+ * with history "for a duplicate profile" — but a duplicate has nothing on it
+ * and passes without one, so the flag only ever did anything to a real
+ * person's real record. See the note in that module.
  */
 export async function deleteMember(input: {
   memberId: string;
   /** Never yourself. Passed so the operation can check independently. */
   actorId: string;
-  /**
-   * Co-Lead override for the history guard.
-   *
-   * Deliberately does NOT bypass the lock-out guards below — those aren't
-   * about caution, they're about the app remaining usable afterwards.
-   */
-  force?: boolean;
 }): Promise<Result<null>> {
   return guarded((store) => {
     const member = store.members.find((m) => m.id === input.memberId);
@@ -3595,44 +3596,19 @@ export async function deleteMember(input: {
       }
     }
 
-    // History that belongs to a person, not to a broken row.
-    const delivered = store.deliverables.filter(
-      (d) => d.ownerId === member.id && d.status === "done"
-    ).length;
-    const checkIns = store.progressUpdates.filter(
-      (u) => u.memberId === member.id && u.submittedAt
-    ).length;
-
-    if ((delivered > 0 || checkIns > 0) && !input.force) {
-      const parts: string[] = [];
-      if (delivered > 0) {
-        parts.push(
-          `${delivered} signed-off deliverable${delivered === 1 ? "" : "s"}`
-        );
-      }
-      if (checkIns > 0) {
-        parts.push(
-          `${checkIns} submitted check-in${checkIns === 1 ? "" : "s"}`
-        );
-      }
-      return fail<null>(
-        `${member.fullName} has ${parts.join(" and ")} on record. Deactivate instead — that keeps the history. A Co-Lead can force a delete if this is a duplicate profile.`
-      );
-    }
-
     /*
       Every refusal happens BEFORE the first mutation. Order matters here.
 
-      This check used to sit after the reparenting loop below, which meant a
-      delete that was then refused had already rewritten everybody's reporting
-      line — a failed operation with a permanent side effect, and the worst
-      kind, since the caller sees an error and reasonably assumes nothing
-      changed.
+      An earlier version checked the primary PL AFTER the reparenting loop
+      below, so a delete that was then refused had already rewritten
+      everybody's reporting line — a failed operation with a permanent side
+      effect, and the worst kind, since the caller sees an error and reasonably
+      assumes nothing changed.
     */
-    const owned = store.projects.filter((p) => p.primaryReId === member.id);
-    if (owned.length > 0) {
+    const blockers = deletionBlockers(member, store);
+    if (blockers.length > 0) {
       return fail<null>(
-        `${member.fullName} is the primary PL of ${owned.map((p) => p.name).join(", ")}. Hand those over first — a project with no PL is the one state the model can't hold.`
+        `${member.fullName} ${describeBlockers(blockers)}, so their record stays. Deactivate them instead — that keeps the history and stops them using the app.`
       );
     }
 

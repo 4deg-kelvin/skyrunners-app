@@ -455,6 +455,30 @@ rendering an update must iterate `entries` and label each with its project.
    are the history. `divisions()` returns only active ones — ask for
    `archivedDivisions()` deliberately.
 
+   **The one exception for people, since 2026-12-01: somebody with NO history.**
+   The rule exists so history survives; a person the app holds nothing for has none
+   to lose. `lib/member-deletion.ts` defines it exactly — no deliverable owned, no
+   work logged, on no project, primary PL of nothing, nothing started, no division
+   led, no check-in, no training certification — **and never leadership**: Co-Leads,
+   Leads and Advisors are protected whatever their record says, because an empty
+   Lead seat was given on purpose and an Advisor is not expected to own work. The
+   Delete button on a profile and Decline on the waiting list both run that one
+   function, and `deleteMember` refuses anything else with **no override** — the
+   old `force` flag only ever did anything to a real person's real record.
+
+   Deleting a profile alone **strands the person**: `handle_new_auth_user` fires only
+   on a first-ever sign-in, so a surviving login with no profile dead-ends on
+   `/auth/no-profile`. `deleteMember` is therefore followed by
+   `delete_orphaned_login` (0058), which removes the login and refuses while any
+   profile still exists, so it cannot lock out a live member. A later sign-in
+   starts them over on the waiting list — declined, not banned.
+
+   **On 2026-12-01 every project and division was deleted** at the club's request,
+   a deliberate fresh start, not a violation of this rule. A full logical backup was
+   taken first, outside the repo, because Supabase had no backups and PITR off. Do
+   not assume the projects that existed before that date can be recovered from the
+   database.
+
 7. **Don't use Prisma.** It connects with elevated privileges and silently bypasses the
    RLS policies protecting reads. Use the Supabase client, or Drizzle.
 
@@ -519,6 +543,15 @@ rendering an update must iterate `entries` and label each with its project.
    member data to an ANONYMOUS caller holding only the publishable key, including
    per-member hours and the contribution record the club had just deleted. Fixed
    in `0048`; `docs/HANDOFF.md` §14 has the whole thing.
+
+   **The same trap for functions: `revoke ... from public` does not remove
+   `anon`.** Supabase's default privileges grant EXECUTE on every new function in
+   `public` to `anon` and `authenticated` directly, and PostgREST exposes it at
+   `/rest/v1/rpc/<name>`. `0058` revoked from PUBLIC and the login-deleting function
+   was still anonymously callable until `0059` revoked from `anon` by name. Its
+   internal Co-Lead check held, but a privileged function belongs off the anonymous
+   endpoint entirely. After adding one, measure it:
+   `has_function_privilege('anon', oid, 'execute')` must be false.
 
    **And before dropping a view, grep the migrations for its name.** Postgres
    records dependencies for views-on-views and policies-on-views, so `drop view`

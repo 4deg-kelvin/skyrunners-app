@@ -1121,7 +1121,8 @@ describe("deleting a member record", () => {
   });
 
   test("the last Co-Lead can't be deleted", async () => {
-    // A lock-out guard, not a caution — `force` must not bypass it.
+    // Refused twice over now: leadership is protected outright, and the
+    // last-Co-Lead lock-out still stands behind it.
     const store = disk.readStore();
     for (const m of store.members) {
       if (m.globalRole === "co_lead" && m.id !== CO_LEAD) m.globalRole = "lead";
@@ -1130,7 +1131,6 @@ describe("deleting a member record", () => {
     const result = await ops.deleteMember({
       memberId: CO_LEAD,
       actorId: "m-priya",
-      force: true,
     });
     assert.equal(result.ok, false);
   });
@@ -1151,32 +1151,56 @@ describe("deleting a member record", () => {
     assert.ok(memberById("m-sofia"));
   });
 
-  test("a Co-Lead can force past the history guard", async () => {
-    // The duplicate-profile case: the row looks real but isn't.
-    const store = disk.readStore();
-    // Sofia is the primary PL of p-layup, which is refused separately — hand
-    // it over first so this test exercises the history guard alone.
-    const layup = store.projects.find((p) => p.id === "p-layup")!;
-    layup.primaryReId = CO_LEAD;
-    layup.reIds = [CO_LEAD];
-
+  /*
+    There is no override any more. `force` let a Co-Lead delete somebody WITH
+    history "for a duplicate profile" — but a duplicate has nothing on it and
+    passes without one (see the first test in this block), so the flag only
+    ever did anything to a real person's real record. Removed 2026-12-01.
+  */
+  test("nobody can delete a member with history, Co-Lead or not", async () => {
     const result = await ops.deleteMember({
       memberId: "m-sofia",
       actorId: CO_LEAD,
-      force: true,
     });
 
-    assert.equal(result.ok, true);
-    assert.equal(memberById("m-sofia"), undefined);
+    assert.equal(result.ok, false);
+    assert.ok(memberById("m-sofia"), "still on the roster");
   });
 
-  test("being a primary PL blocks it, even forced", async () => {
-    // A project with no PL is the one state the model can't represent, so this
-    // refuses rather than guessing a replacement.
+  test("leadership is protected even with an empty record", async () => {
+    const julia = await freshMember();
+    disk.readStore().members.find((m) => m.id === julia.id)!.globalRole =
+      "lead";
+
+    const result = await ops.deleteMember({
+      memberId: julia.id,
+      actorId: CO_LEAD,
+    });
+
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /is a Lead/);
+    assert.ok(memberById(julia.id));
+  });
+
+  test("an advisor is protected even with an empty record", async () => {
+    const julia = await freshMember();
+    disk.readStore().members.find((m) => m.id === julia.id)!.globalRole =
+      "advisor";
+
+    const result = await ops.deleteMember({
+      memberId: julia.id,
+      actorId: CO_LEAD,
+    });
+    assert.equal(result.ok, false);
+  });
+
+  test("being a primary PL blocks it", async () => {
+    // A project with no PL is the one state the model can't represent, and in
+    // Postgres `projects.primary_re_id` is RESTRICT, so this must refuse with
+    // a sentence before the database refuses with a constraint name.
     const result = await ops.deleteMember({
       memberId: "m-tyler",
       actorId: CO_LEAD,
-      force: true,
     });
 
     assert.equal(result.ok, false);
@@ -1209,16 +1233,28 @@ describe("deleting a member record", () => {
     assert.equal(memberById("m-tyler")?.leadId, null);
   });
 
-  test("a division they led is left without a lead, not pointing at a ghost", async () => {
+  /*
+    This used to assert the division was left leaderless after the delete.
+    Leading a division is a live responsibility rather than a broken row, so it
+    now BLOCKS the delete instead — a division silently losing its lead is the
+    same quiet failure as a project losing its PL.
+  */
+  test("leading a division blocks it", async () => {
     const julia = await freshMember();
     const store = disk.readStore();
     store.teams.find((t) => t.id === "div-skydelta")!.leadId = julia.id;
 
-    await ops.deleteMember({ memberId: julia.id, actorId: CO_LEAD });
+    const result = await ops.deleteMember({
+      memberId: julia.id,
+      actorId: CO_LEAD,
+    });
 
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /leads 1 division/);
     assert.equal(
       disk.readStore().teams.find((t) => t.id === "div-skydelta")?.leadId,
-      undefined
+      julia.id,
+      "and the division keeps its lead"
     );
   });
 
@@ -1244,7 +1280,6 @@ describe("deleting a member record", () => {
     const result = await ops.deleteMember({
       memberId: "m-tyler",
       actorId: CO_LEAD,
-      force: true,
     });
     assert.equal(result.ok, false);
 

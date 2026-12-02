@@ -35,6 +35,7 @@ import type {
 } from "@/lib/types";
 import type { BreadcrumbNode } from "./my-work";
 import { preloadLiveStore } from "@/lib/store/request";
+import { deletionBlockers } from "@/lib/member-deletion";
 
 export interface RosterRow {
   member: Member;
@@ -55,6 +56,15 @@ export interface RosterRow {
   deliverablesCompleted: number;
   openDeliverables: number;
   overdueDeliverables: number;
+  /**
+   * Why this person cannot be deleted outright. EMPTY means they can be.
+   *
+   * Computed here, from the same `deletionBlockers` `deleteMember` runs, so the
+   * Delete and Decline buttons are offered exactly when the operation would
+   * accept them — a button that is shown and then refused is a dead control,
+   * and one that is hidden while the operation would accept it hides a tool.
+   */
+  deletionBlockers: string[];
   /*
     A `tier` and an `hoursPerWeek` used to sit here, gated on the viewer being
     allowed to see effort data. Both went with the commitment tiers on
@@ -107,7 +117,12 @@ export async function getRoster(): Promise<RosterRow[]> {
   */
   const byRank = { co_lead: 0, lead: 1, advisor: 2, member: 3 } as const;
 
-  return [...readStore().members]
+  // Read once: the deletion rule needs several collections per row, and a
+  // snapshot read inside the map is the round-trip-per-row this layer exists
+  // to prevent.
+  const store = readStore();
+
+  return [...store.members]
     .sort(
       (a, b) =>
         (byStatus[a.status] ?? 3) - (byStatus[b.status] ?? 3) ||
@@ -128,6 +143,7 @@ export async function getRoster(): Promise<RosterRow[]> {
         openDeliverables: deliverables.filter((d) => d.status !== "done")
           .length,
         overdueDeliverables: deliverables.filter(isOverdue).length,
+        deletionBlockers: deletionBlockers(member, store),
       };
     });
 }
