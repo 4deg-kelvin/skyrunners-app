@@ -459,7 +459,8 @@ rendering an update must iterate `entries` and label each with its project.
    The rule exists so history survives; a person the app holds nothing for has none
    to lose. `lib/member-deletion.ts` defines it exactly — no deliverable owned, no
    work logged, on no project, primary PL of nothing, nothing started, no division
-   led, no check-in, no training certification — **and never leadership**: Co-Leads,
+   led, no check-in, no training certification, no help asked or answered, no
+   request to leadership, no ask to join — **and never leadership**: Co-Leads,
    Leads and Advisors are protected whatever their record says, because an empty
    Lead seat was given on purpose and an Advisor is not expected to own work. The
    Delete button on a profile and Decline on the waiting list both run that one
@@ -478,6 +479,16 @@ rendering an update must iterate `entries` and label each with its project.
    taken first, outside the repo, because Supabase had no backups and PITR off. Do
    not assume the projects that existed before that date can be recovered from the
    database.
+
+   **On 2026-12-02 the work history went too**, also at the club's request: every
+   work log, the four archived check-ins, the help board and the requests to
+   leadership. **Training certifications were kept** — they are clearances a person
+   verified, and clearing them would mean re-verifying everybody on every machine.
+   The exact rows are in a second backup beside the first. The first version of
+   the member-deletion rule had missed four of those kinds of record (help asks,
+   help replies, requests to leadership, join requests) and an advisor slot; the
+   way they were found — walking every foreign key to `profiles` — is written up
+   in that module.
 
 7. **Don't use Prisma.** It connects with elevated privileges and silently bypasses the
    RLS policies protecting reads. Use the Supabase client, or Drizzle.

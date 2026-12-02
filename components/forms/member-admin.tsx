@@ -372,13 +372,21 @@ export function MemberAdminControls({
         </div>
       ) : null}
 
+      {/*
+        "Deactivate instead" only makes sense for somebody active. For
+        somebody already out it pointed at a button the panel above doesn't
+        show — it offers Reactivate — so say the thing they want is already
+        true.
+      */}
       {canDelete ? (
         <DeleteMemberControl memberId={memberId} memberName={memberName} />
       ) : deleteBlockedBecause.length > 0 ? (
         <p className="border-line text-ink-muted mt-3 border-t pt-3 text-xs">
           Can&apos;t be deleted — {memberName.split(" ")[0]}{" "}
-          {describeBlockers(deleteBlockedBecause)}. Deactivate instead; that
-          keeps their record.
+          {describeBlockers(deleteBlockedBecause)}.{" "}
+          {status === "active"
+            ? "Deactivate instead; that keeps their record."
+            : `They're already ${status === "alumni" ? "marked alumni" : "deactivated"}, which keeps their record.`}
         </p>
       ) : null}
     </div>

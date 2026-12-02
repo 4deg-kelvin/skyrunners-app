@@ -40,7 +40,10 @@ export default async function MembersPage() {
 
     Somebody waiting who already HAS history (deactivated after doing real work)
     is not offered it. Leaving them inactive is already "not let in", and
-    declining would erase what they did.
+    declining would erase what they did — and the row says so, because the
+    roster card above it only counts DELIVERED work, so somebody with six log
+    entries reads "0 delivered · 0 projects" and a missing button looks like a
+    bug. That is exactly how it was first reported.
   */
   const declinable = new Set(
     waitingRows
@@ -50,6 +53,18 @@ export default async function MembersPage() {
           deletionBlockers.length === 0
       )
       .map(({ member }) => member.id)
+  );
+  const declineBlockedBecause = new Map(
+    waitingRows
+      .filter(
+        ({ member, deletionBlockers }) =>
+          can.deleteMember(viewer.actor, member.id) &&
+          deletionBlockers.length > 0
+      )
+      .map(({ member, deletionBlockers }): [string, string[]] => [
+        member.id,
+        deletionBlockers,
+      ])
   );
   const neverSignedIn = roster
     .filter(({ member }) => !member.lastActiveAt && member.status !== "alumni")
@@ -85,6 +100,7 @@ export default async function MembersPage() {
         <AccessIssues
           waitingForActivation={waitingForActivation}
           declinable={declinable}
+          declineBlockedBecause={declineBlockedBecause}
           neverSignedIn={neverSignedIn}
         />
       ) : null}

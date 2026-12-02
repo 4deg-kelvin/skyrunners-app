@@ -28,6 +28,10 @@ const NOBODY: DeletionFacts = {
   teams: [],
   progressUpdates: [],
   certifications: [],
+  helpRequests: [],
+  memberRequests: [],
+  joinRequests: [],
+  projectAdvisors: [],
 };
 
 function person(globalRole: Member["globalRole"] = "member") {
@@ -120,6 +124,44 @@ describe("every kind of history blocks it, on its own", () => {
       { certifications: [{ id: "c", memberId: "m-x" } as never] },
       /holds 1 training certification/,
     ],
+    /*
+      The four below were missed by the first version of the rule and found
+      by walking every foreign key to `profiles`. Each one cascades away with
+      the profile, so a rule that skips it deletes it silently.
+    */
+    [
+      "asking for help",
+      { helpRequests: [{ id: "h", memberId: "m-x", replies: [] } as never] },
+      /asked for help 1 time/,
+    ],
+    [
+      "replying to somebody else's ask",
+      {
+        helpRequests: [
+          {
+            id: "h",
+            memberId: "someone-else",
+            replies: [{ id: "r", requestId: "h", memberId: "m-x" }],
+          } as never,
+        ],
+      },
+      /replied on 1 help request/,
+    ],
+    [
+      "sending leadership a request",
+      { memberRequests: [{ id: "q", memberId: "m-x", leadId: "l" } as never] },
+      /sent leadership 1 request/,
+    ],
+    [
+      "asking to join a project",
+      { joinRequests: [{ id: "j", memberId: "m-x", projectId: "p" } as never] },
+      /asked to join 1 project/,
+    ],
+    [
+      "holding an advisor slot on a project",
+      { projectAdvisors: [{ memberId: "m-x", projectId: "p" } as never] },
+      /on 1 project/,
+    ],
   ];
 
   for (const [what, over, pattern] of cases) {
@@ -136,9 +178,61 @@ describe("every kind of history blocks it, on its own", () => {
       facts({
         deliverables: [{ id: "d", ownerId: "someone-else" } as never],
         workLogs: [{ id: "w", memberId: "someone-else" } as never],
+        helpRequests: [
+          {
+            id: "h",
+            memberId: "someone-else",
+            replies: [{ id: "r", requestId: "h", memberId: "another" }],
+          } as never,
+        ],
+        memberRequests: [
+          { id: "q", memberId: "someone-else", leadId: "m-x" } as never,
+        ],
+        joinRequests: [
+          { id: "j", memberId: "someone-else", projectId: "p" } as never,
+        ],
       })
     );
     assert.deepEqual(reasons, []);
+  });
+
+  /*
+    Three replies on one thread is one conversation. Counting replies would
+    make a single back-and-forth read as "replied on 3 help requests".
+  */
+  test("several replies on one ask count as one ask", () => {
+    const reasons = deletionBlockers(
+      person(),
+      facts({
+        helpRequests: [
+          {
+            id: "h",
+            memberId: "someone-else",
+            replies: [
+              { id: "r1", requestId: "h", memberId: "m-x" },
+              { id: "r2", requestId: "h", memberId: "m-x" },
+              { id: "r3", requestId: "h", memberId: "m-x" },
+            ],
+          } as never,
+        ],
+      })
+    );
+    assert.deepEqual(reasons, ["has replied on 1 help request"]);
+  });
+
+  /*
+    Being a member AND an advisor on the same project is still one project,
+    the same way two membership rows are.
+  */
+  test("a membership and an advisor slot on one project are one project", () => {
+    const reasons = deletionBlockers(
+      person(),
+      facts({
+        projectMemberships: [{ memberId: "m-x", projectId: "p" } as never],
+        projectAdvisors: [{ memberId: "m-x", projectId: "p" } as never],
+      })
+    );
+    assert.deepEqual(reasons, ["is on 1 project"]);
   });
 
   /*

@@ -7,6 +7,7 @@ import {
 } from "@/components/forms/admit-member";
 import { Badge } from "./badge";
 import { SectionLabel } from "./section-label";
+import { describeBlockers } from "@/lib/member-deletion";
 import type { Member } from "@/lib/types";
 
 /**
@@ -38,6 +39,7 @@ import type { Member } from "@/lib/types";
 export function AccessIssues({
   waitingForActivation,
   declinable = new Set(),
+  declineBlockedBecause = new Map(),
   neverSignedIn,
 }: {
   /** Signed in at least once, but not active. One click away. */
@@ -48,6 +50,13 @@ export function AccessIssues({
    * the button underneath is only ever handed the id.
    */
   declinable?: Set<string>;
+  /**
+   * Why Decline is NOT offered, for people the viewer could otherwise
+   * decline. Without it the button just isn't there — which is what a Co-Lead
+   * hit on 2026-12-02, beside a profile reading "0 delivered · 0 projects",
+   * and reasonably took for a bug.
+   */
+  declineBlockedBecause?: Map<string, string[]>;
   /** A row that has never been signed in to. Usually a wrong email. */
   neverSignedIn: Member[];
 }) {
@@ -77,33 +86,46 @@ export function AccessIssues({
             </p>
 
             <div className="mt-3 space-y-2">
-              {waitingForActivation.map((m) => (
-                <div
-                  key={m.id}
-                  className="rounded-tile border-line bg-card flex flex-wrap items-center justify-between gap-3 border px-4 py-2.5"
-                >
-                  <span className="min-w-0">
-                    <Link
-                      href={`/members/${m.id}`}
-                      className="text-ink hover:text-cardinal-600 text-[15px] font-bold"
-                    >
-                      {m.fullName}
-                    </Link>
-                    <span className="text-ink-muted ml-2 text-sm">
-                      {m.email}
+              {waitingForActivation.map((m) => {
+                const blocked = declineBlockedBecause.get(m.id);
+                return (
+                  <div
+                    key={m.id}
+                    className="rounded-tile border-line bg-card flex flex-wrap items-center justify-between gap-3 border px-4 py-2.5"
+                  >
+                    <span className="min-w-0">
+                      <Link
+                        href={`/members/${m.id}`}
+                        className="text-ink hover:text-cardinal-600 text-[15px] font-bold"
+                      >
+                        {m.fullName}
+                      </Link>
+                      <span className="text-ink-muted ml-2 text-sm">
+                        {m.email}
+                      </span>
+                      {blocked ? (
+                        <span className="text-ink-muted mt-0.5 block text-xs">
+                          Can&apos;t be declined — {m.fullName.split(" ")[0]}{" "}
+                          {describeBlockers(blocked)}. Leaving them inactive
+                          already keeps them out.
+                        </span>
+                      ) : null}
                     </span>
-                  </span>
-                  <span className="flex flex-wrap items-center gap-1">
-                    {declinable.has(m.id) ? (
-                      <DeclineMemberForm
+                    <span className="flex flex-wrap items-center gap-1">
+                      {declinable.has(m.id) ? (
+                        <DeclineMemberForm
+                          memberId={m.id}
+                          memberName={m.fullName}
+                        />
+                      ) : null}
+                      <AdmitMemberForm
                         memberId={m.id}
                         memberName={m.fullName}
                       />
-                    ) : null}
-                    <AdmitMemberForm memberId={m.id} memberName={m.fullName} />
-                  </span>
-                </div>
-              ))}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         ) : null}
