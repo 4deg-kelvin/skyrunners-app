@@ -204,4 +204,26 @@ describe("members can do the member-facing things", () => {
     const policies = writePolicies("progress_updates");
     assert.match(policies, /member_id = auth\.uid\(\)/);
   });
+
+  test("a PL can delete a project they lead, not only a Co-Lead", () => {
+    /*
+      Reported 2026-12-03: a PL could not delete a sub-project they had just
+      created. `projects_delete` said `auth_is_co_lead()` from 0004 while
+      `can.deleteProject` had grown to PLs, so the button showed, the action
+      agreed, and the database deleted the PL's own seat on the project and
+      then refused the project row — half done, measured in production.
+
+      Every definition is in the concatenated SQL, oldest first, so it is the
+      LAST one that is in force and the last one that has to be right.
+    */
+    const defs = [
+      ...sql.matchAll(/create policy \w+ on projects\s+for delete\b[\s\S]*?;/g),
+    ].map((m) => m[0]);
+    assert.ok(defs.length > 0, "projects needs a DELETE policy at all");
+    assert.match(
+      defs[defs.length - 1],
+      /auth_is_re_for\(id\)/,
+      "the projects DELETE policy in force must let a PL of the project or above through"
+    );
+  });
 });

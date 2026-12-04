@@ -2948,7 +2948,13 @@ export async function deleteProject(
    * gets in the way of, and they're the people trusted with the org's shape
    * anyway — so they can proceed, and the UI says what will be lost.
    */
-  force = false
+  force = false,
+  /**
+   * Who is deleting — needed for one check, whose work logs are on it.
+   * Optional so the Co-Lead paths read unchanged; left out, every log counts
+   * as somebody else's, which is the refusing direction.
+   */
+  actorId?: string
 ): Promise<Result<null>> {
   return guarded((store) => {
     const project = store.projects.find((p) => p.id === projectId);
@@ -2967,6 +2973,43 @@ export async function deleteProject(
       return fail<null>(
         `${delivered.length} deliverable${delivered.length === 1 ? " has" : "s have"} been signed off here and count towards people's records. Mark the project complete instead — or ask a Co-Lead if this was a test project.`
       );
+    }
+
+    /*
+      Two more refusals for anybody but a Co-Lead, and both exist for the same
+      reason: they are the two places the DATABASE refuses a PL part way
+      through this cascade. A live delete goes table by table, each its own
+      request, so a refusal half way leaves the project standing with its
+      deliverables and roster already gone. Refusing here, before anything is
+      touched, is the difference between "no" and "half done".
+
+        - `work_logs_delete_co_lead`: somebody else's log is their record, and
+          only a Co-Lead may delete it (your own you always can).
+        - `project_artifacts_delete`: a completed project's documents are
+          frozen, Co-Lead only — and a finished project is the club's history
+          anyway, which is the same reason completing freezes its record.
+
+      Found 2026-12-03 alongside 0060, which let PLs delete project rows at
+      all. Before that every PL delete failed at the last step, so these two
+      never got the chance to.
+    */
+    if (!force) {
+      if (project.phase === "complete") {
+        return fail<null>(
+          "This project is complete, so it's part of the club's record. A Co-Lead can remove it if it was a mistake."
+        );
+      }
+
+      const others = new Set(
+        store.workLogs
+          .filter((w) => w.projectId === projectId && w.memberId !== actorId)
+          .map((w) => w.memberId)
+      );
+      if (others.size > 0) {
+        return fail<null>(
+          `${others.size === 1 ? "Somebody else has" : `${others.size} other people have`} logged work here, and that's their record. Mark the project complete instead — or ask a Co-Lead if it was a mistake.`
+        );
+      }
     }
 
     store.deliverables = store.deliverables.filter(

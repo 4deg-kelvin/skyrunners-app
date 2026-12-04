@@ -142,6 +142,92 @@ const actor = (id: string): Actor => {
 
 // ---------------------------------------------------------------------------
 
+/*
+  Deleting a project — reported 2026-12-03: a PL could not delete a sub-project
+  they had just created.
+
+  The rule is "authority that outlives the cascade", because a live delete
+  removes the project's member list before the project row and the database
+  checks each step as it goes. These pin who that is, including the one PL it
+  deliberately leaves out.
+*/
+describe("who may delete a project", () => {
+  test("a PL of the parent can delete the child — the reported case", () => {
+    assert.equal(can.deleteProject(actor("reMid"), graph, "leaf"), true);
+  });
+
+  test("…at any depth", () => {
+    assert.equal(can.deleteProject(actor("reRoot"), graph, "leaf"), true);
+    assert.equal(can.deleteProject(actor("reD1"), graph, "d5"), true);
+  });
+
+  test("the project's primary PL can delete it", () => {
+    assert.equal(can.deleteProject(actor("reLeaf"), graph, "leaf"), true);
+    // Top-level too: the primary-PL column is on the row itself.
+    assert.equal(can.deleteProject(actor("reRoot"), graph, "root"), true);
+  });
+
+  test("a Division Lead and a sub-team lead can, over their own work", () => {
+    assert.equal(can.deleteProject(actor("divLead"), graph, "leaf"), true);
+    assert.equal(can.deleteProject(actor("subLead"), graph, "d5"), true);
+    assert.equal(
+      can.deleteProject(actor("otherDivLead"), graph, "leaf"),
+      false
+    );
+  });
+
+  test("a Co-Lead can delete anything", () => {
+    assert.equal(can.deleteProject(actor("coLead"), graph, "leaf"), true);
+    assert.equal(can.deleteProject(actor("coLead"), graph, "other"), true);
+  });
+
+  test("nobody sideways or below can", () => {
+    assert.equal(can.deleteProject(actor("reOther"), graph, "leaf"), false);
+    assert.equal(can.deleteProject(actor("reLeaf"), graph, "mid"), false);
+    assert.equal(can.deleteProject(actor("worker"), graph, "leaf"), false);
+  });
+
+  /*
+    The two-PL cases need their own little tree: `top` is led by `topPl`, and
+    its child has a primary PL plus two more seats — one held by `topPl`, one by
+    `coPl`, whose only authority anywhere is that seat.
+  */
+  const twoPl: Project[] = [
+    project("top", null, ["topPl"], "divA"),
+    project("child", "top", ["childPrimary", "topPl", "coPl"]),
+  ];
+  const twoPlGraph: OrgGraph = {
+    getMember: () => undefined,
+    getProject: (id) => twoPl.find((p) => p.id === id),
+    directREs: (id) => twoPl.find((p) => p.id === id)?.reIds ?? [],
+    getTeam: (id) => teams.find((t) => t.id === id),
+  };
+
+  test("a parent's PL who ALSO holds a seat on the child still can", () => {
+    /*
+      The trap `isREaboveProject` would spring: it disqualifies the project's own
+      PL, which is right for approving and wrong here. This person's authority
+      comes from `top`, which the delete never touches.
+    */
+    assert.equal(can.deleteProject(actor("topPl"), twoPlGraph, "child"), true);
+    assert.equal(
+      can.deleteProject(actor("childPrimary"), twoPlGraph, "child"),
+      true
+    );
+  });
+
+  test("a second PL whose ONLY authority is their seat here cannot", () => {
+    /*
+      The delete removes that seat before the project row, so the database
+      would refuse the last step and leave the project with its roster wiped.
+      No button beats a button that fails half way.
+    */
+    assert.equal(can.deleteProject(actor("coPl"), twoPlGraph, "child"), false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
 describe("project tree traversal", () => {
   test("chain from leaf includes all ancestors, leaf first", () => {
     assert.deepEqual(projectChain(graph, "leaf"), ["leaf", "mid", "root"]);

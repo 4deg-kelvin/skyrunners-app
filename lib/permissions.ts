@@ -275,6 +275,30 @@ export function isREaboveProject(
   return leadsTeamAbove(actor, graph, projectId);
 }
 
+/**
+ * Authority over a project that does NOT come from a seat on the project
+ * itself: a PL seat on an ancestor, or leading a team that owns it or
+ * anything above it.
+ *
+ * Looks like `isREaboveProject` and deliberately isn't. That one disqualifies
+ * the project's own PL, because it answers "may you approve this?" and you
+ * don't sign off your own work. This one answers "which of your authority
+ * survives this project's own rows being deleted?" — so a PL of the parent who
+ * ALSO holds a seat on the child still counts. Used by `can.deleteProject`.
+ */
+function holdsAuthorityAbove(
+  actor: Actor,
+  graph: OrgGraph,
+  projectId: string
+): boolean {
+  // `projectChain` starts AT the project, so drop the head: only ancestors.
+  const ancestors = projectChain(graph, projectId).slice(1);
+  if (ancestors.some((id) => graph.directREs(id).includes(actor.id))) {
+    return true;
+  }
+  return leadsTeamAbove(actor, graph, projectId);
+}
+
 /*
   `leadChain` and `isLeadOfOrAbove` lived here, and Q3 was "are you this
   member's Lead, directly or anywhere up their chain?".
@@ -991,12 +1015,30 @@ export const can = {
   /**
    * Deleting a project.
    *
-   * `isREofOrAbove` is doing the important work: a PL of a PARENT project can
-   * delete a child, because PL authority inherits down the project tree. A PL
-   * of a sibling cannot, and neither can a plain member.
+   * A PL of a PARENT project can delete a child, because PL authority inherits
+   * down the project tree — which is how somebody who creates a sub-project
+   * gets to remove it again. So can the project's primary PL, a Division Lead
+   * over it, and a Co-Lead. A PL of a sibling cannot, and neither can a plain
+   * member.
+   *
+   * ONE kind of PL is left out, and it is not a judgement about them: a second
+   * PL whose only authority is their seat on THIS project. A live delete
+   * clears the rows hanging off the project first and the project row last,
+   * and the database checks each one as it goes. The member list goes before
+   * the project — and for that one person, the seat being deleted IS their
+   * authority, so the final step is refused and the project survives with its
+   * roster wiped. What counts is authority that outlives the cascade: a seat on
+   * an ancestor, the primary-PL column on the row itself, or leading the
+   * division (`teams.lead_id`). A button that fails half way is worse than no
+   * button, so they don't get one; the primary PL or anybody above can.
+   *
+   * Found 2026-12-03, when a PL could not delete a sub-project they had just
+   * created: the database said Co-Lead only. Migration 0060 is the other half.
    */
   deleteProject: (actor: Actor, graph: OrgGraph, projectId: string) =>
-    isCoLead(actor) || isREofOrAbove(actor, graph, projectId),
+    isCoLead(actor) ||
+    graph.getProject(projectId)?.primaryReId === actor.id ||
+    holdsAuthorityAbove(actor, graph, projectId),
 
   /** Divisions and sub-teams are the org's shape — Co-Leads only. */
   manageTeams: (actor: Actor) => isCoLead(actor),

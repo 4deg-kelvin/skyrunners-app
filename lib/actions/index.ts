@@ -2020,8 +2020,13 @@ async function deleteProjectAction$impl(
     return denied("delete this project");
   }
 
-  // Only a Co-Lead can override the signed-off-work guard.
-  const result = await ops.deleteProject(projectId, isCoLead(viewer.actor));
+  // Only a Co-Lead can override the signed-off-work guard, or the two that
+  // stand in for the database's own Co-Lead-only rules (see `deleteProject`).
+  const result = await ops.deleteProject(
+    projectId,
+    isCoLead(viewer.actor),
+    viewer.actor.id
+  );
   if (!result.ok) return toResult(result, "");
 
   refresh();

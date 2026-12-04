@@ -390,6 +390,111 @@ describe("completing a project announces it up the chain", () => {
   });
 });
 
+/*
+  A PL deleting a project — the case reported on 2026-12-03, when a PL could not
+  delete a sub-project they had just made.
+
+  In live mode a delete goes table by table, so a refusal from the DATABASE part
+  way through leaves the project standing with its rows already gone. These pin
+  the two refusals that stand in for the database's own Co-Lead-only rules: they
+  must happen before anything is touched, so a "no" is never a half-done "yes".
+*/
+describe("a PL deleting a project is refused up front, never half way", () => {
+  const PL = "m-pl-sim";
+
+  /** A fresh, empty sub-project under a real one, led by `PL`. */
+  function freshSubProject(phase: ProjectPhase = "concept") {
+    const store = disk.readStore();
+    const parent = store.projects.find((p) => !p.parentId)!;
+    store.projects.push({
+      ...parent,
+      id: "p-sim-child",
+      slug: "p-sim-child",
+      name: "Sim child",
+      parentId: parent.id,
+      phase,
+      primaryReId: PL,
+      reIds: [PL],
+    });
+    return store;
+  }
+
+  test("an empty sub-project can be deleted by its PL", async () => {
+    freshSubProject();
+    const result = await ops.deleteProject("p-sim-child", false, PL);
+    assert.equal(result.ok, true);
+    assert.equal(
+      disk.readStore().projects.some((p) => p.id === "p-sim-child"),
+      false
+    );
+  });
+
+  test("their OWN logged work goes with it", async () => {
+    const store = freshSubProject();
+    store.workLogs.push({
+      id: "w-own",
+      memberId: PL,
+      projectId: "p-sim-child",
+      workDate: "2026-11-30",
+      description: "Sketched it",
+    });
+    assert.equal((await ops.deleteProject("p-sim-child", false, PL)).ok, true);
+  });
+
+  test("somebody else's logged work refuses it, and nothing is removed", async () => {
+    const store = freshSubProject();
+    store.workLogs.push({
+      id: "w-theirs",
+      memberId: "m-somebody-else",
+      projectId: "p-sim-child",
+      workDate: "2026-11-30",
+      description: "Their work",
+    });
+    const result = await ops.deleteProject("p-sim-child", false, PL);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /logged work here/);
+
+    const after = disk.readStore();
+    assert.ok(after.projects.some((p) => p.id === "p-sim-child"));
+    assert.ok(after.workLogs.some((w) => w.id === "w-theirs"));
+  });
+
+  test("a completed project refuses it", async () => {
+    freshSubProject("complete");
+    const result = await ops.deleteProject("p-sim-child", false, PL);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /complete/);
+  });
+
+  test("a Co-Lead can still do both", async () => {
+    const store = freshSubProject("complete");
+    store.workLogs.push({
+      id: "w-theirs",
+      memberId: "m-somebody-else",
+      projectId: "p-sim-child",
+      workDate: "2026-11-30",
+      description: "Their work",
+    });
+    assert.equal((await ops.deleteProject("p-sim-child", true, PL)).ok, true);
+  });
+
+  /*
+    Without an actor every log counts as somebody else's. That is the refusing
+    direction, so a caller that forgets to pass one fails safe.
+  */
+  test("no actor passed means every log is somebody else's", async () => {
+    const store = freshSubProject();
+    store.workLogs.push({
+      id: "w-own",
+      memberId: PL,
+      projectId: "p-sim-child",
+      workDate: "2026-11-30",
+      description: "Sketched it",
+    });
+    assert.equal((await ops.deleteProject("p-sim-child")).ok, false);
+  });
+});
+
 // ---------------------------------------------------------------------------
 
 describe("archiving a division keeps its history", () => {

@@ -10,7 +10,7 @@
 --
 -- Afterwards, verify from the repo with:  npm run db:check
 --
--- Sources: 0001_core_schema.sql, 0002_deliverables_terms_commitment.sql, 0003_join_requests.sql, 0004_rls_policies.sql, 0005_profile_provisioning.sql, 0006_bootstrap_co_lead.sql, 0007_updates_artifacts_events.sql, 0008_migration_ledger_and_review_rls.sql, 0009_deliverable_signoff.sql, 0010_deliverable_signoff_columns.sql, 0011_second_co_lead.sql, 0012_capture_google_avatar.sql, 0013_write_gaps.sql, 0014_division_archive_and_project_notices.sql, 0015_help_requests.sql, 0016_update_entry_responses.sql, 0017_trainings_and_access.sql, 0018_calendar.sql, 0019_profile_delete_policy.sql, 0020_commitment_tiers.sql, 0021_backfill_project_start_dates.sql, 0022_delete_cascade_policies.sql, 0023_re_paused_notice.sql, 0024_event_rsvp_policies.sql, 0025_discord_user_id.sql, 0026_discord_verified.sql, 0027_checkin_reminders.sql, 0028_deliverable_todos.sql, 0029_checkin_late_notice.sql, 0030_discord_invite_url.sql, 0031_advisor_role.sql, 0032_project_advisors.sql, 0033_member_requests.sql, 0034_artifact_write_policies.sql, 0035_storage_buckets.sql, 0036_mcp_tokens.sql, 0037_daily_digest.sql, 0038_guide_blocks.sql, 0039_remove_hours.sql, 0040_deadline_changes.sql, 0041_calendar_feeds.sql, 0042_deliverable_deadline_changes.sql, 0043_recurring_events.sql, 0044_advisor_profiles.sql, 0045_work_log_replies.sql, 0046_catalogue_verifiers.sql, 0047_reporting_chain_comments.sql, 0048_views_respect_rls.sql, 0049_fix_work_logs_policy.sql, 0050_no_private_notes.sql, 0051_profile_write_guards.sql, 0052_inherited_project_authority.sql, 0053_rsvp_write_guard.sql, 0054_profiles_skills_default.sql, 0055_dependencies.sql, 0056_project_may_wait_on_deliverable.sql, 0057_project_milestones.sql, 0058_delete_orphaned_login.sql, 0059_login_cleanup_not_anon.sql
+-- Sources: 0001_core_schema.sql, 0002_deliverables_terms_commitment.sql, 0003_join_requests.sql, 0004_rls_policies.sql, 0005_profile_provisioning.sql, 0006_bootstrap_co_lead.sql, 0007_updates_artifacts_events.sql, 0008_migration_ledger_and_review_rls.sql, 0009_deliverable_signoff.sql, 0010_deliverable_signoff_columns.sql, 0011_second_co_lead.sql, 0012_capture_google_avatar.sql, 0013_write_gaps.sql, 0014_division_archive_and_project_notices.sql, 0015_help_requests.sql, 0016_update_entry_responses.sql, 0017_trainings_and_access.sql, 0018_calendar.sql, 0019_profile_delete_policy.sql, 0020_commitment_tiers.sql, 0021_backfill_project_start_dates.sql, 0022_delete_cascade_policies.sql, 0023_re_paused_notice.sql, 0024_event_rsvp_policies.sql, 0025_discord_user_id.sql, 0026_discord_verified.sql, 0027_checkin_reminders.sql, 0028_deliverable_todos.sql, 0029_checkin_late_notice.sql, 0030_discord_invite_url.sql, 0031_advisor_role.sql, 0032_project_advisors.sql, 0033_member_requests.sql, 0034_artifact_write_policies.sql, 0035_storage_buckets.sql, 0036_mcp_tokens.sql, 0037_daily_digest.sql, 0038_guide_blocks.sql, 0039_remove_hours.sql, 0040_deadline_changes.sql, 0041_calendar_feeds.sql, 0042_deliverable_deadline_changes.sql, 0043_recurring_events.sql, 0044_advisor_profiles.sql, 0045_work_log_replies.sql, 0046_catalogue_verifiers.sql, 0047_reporting_chain_comments.sql, 0048_views_respect_rls.sql, 0049_fix_work_logs_policy.sql, 0050_no_private_notes.sql, 0051_profile_write_guards.sql, 0052_inherited_project_authority.sql, 0053_rsvp_write_guard.sql, 0054_profiles_skills_default.sql, 0055_dependencies.sql, 0056_project_may_wait_on_deliverable.sql, 0057_project_milestones.sql, 0058_delete_orphaned_login.sql, 0059_login_cleanup_not_anon.sql, 0060_pls_can_delete_projects.sql
 
 
 -- ==========================================================================
@@ -6759,4 +6759,59 @@ on conflict (version) do nothing;
 
 -- ==========================================================================
 -- END 0059_login_cleanup_not_anon.sql
+-- ==========================================================================
+
+
+-- ==========================================================================
+-- BEGIN 0060_pls_can_delete_projects.sql
+-- ==========================================================================
+
+-- ===========================================================================
+-- 0060 — a Project Lead can delete a project they lead, not just a Co-Lead
+-- ===========================================================================
+--
+-- Reported 2026-12-03: "when someone is a project lead and they create a sub
+-- project, they are not allowed to delete the subproject."
+--
+-- `can.deleteProject` lets a PL of the project or anything above it delete
+-- it, so the Delete button showed and the Server Action agreed. But
+-- `projects_delete` had said `auth_is_co_lead()` since 0004 and nothing ever
+-- moved it — 0052 taught `projects_insert` that a parent's PL may create a
+-- sub-project, and the matching right to remove one was never written. The
+-- database refused the last step.
+--
+-- And it refused it HALF WAY, which is the worse part. `persistDiff` deletes
+-- the rows hanging off a project first and the project row last, each its own
+-- request, so the PL's own seat on the sub-project was deleted (they are
+-- allowed to edit the roster) and then the project row was not. Measured
+-- against production in a rolled-back transaction, as a member who is PL of
+-- the parent:
+--
+--     before 0060:  membership rows deleted = 1, project rows deleted = 0
+--
+-- So the sub-project survived with its PL removed from it, and the person
+-- saw an error about row-level security.
+--
+-- `auth_is_re_for` is the database's copy of `isREofOrAbove`: a PL seat on
+-- the project or any ancestor, the primary PL column on any of them, leading
+-- a team at or above, or Co-Lead. That is the audience `can.deleteProject`
+-- names, so the policy is simply that.
+--
+-- The same bug class as `events_write` (see `lib/data/rls.test.ts`): a policy
+-- correct for the audience it was written for, left behind when the feature
+-- grew a new one. RLS does not raise — it just matches nothing.
+-- ===========================================================================
+
+drop policy if exists projects_delete on projects;
+create policy projects_delete on projects
+  for delete to authenticated
+  using (auth_is_re_for(id));
+
+insert into schema_migrations (version)
+values ('0060_pls_can_delete_projects')
+on conflict (version) do nothing;
+
+
+-- ==========================================================================
+-- END 0060_pls_can_delete_projects.sql
 -- ==========================================================================
