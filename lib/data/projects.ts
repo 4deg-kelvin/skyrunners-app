@@ -47,6 +47,7 @@ import {
   type ResolvedDependency,
 } from "@/lib/dependencies";
 import { milestoneStage, type MilestoneStage } from "@/lib/milestones";
+import { undoRefusal } from "@/lib/deadline-undo";
 import { signDocumentUrls } from "@/lib/supabase/storage";
 import type {
   DependencyEndKind,
@@ -456,6 +457,13 @@ export interface ProjectDetailView {
      * loop is a query per row once this is Postgres.
      */
     deliverableTitle?: string;
+    /**
+     * The date Undo would put back, when this push-back can be undone — the
+     * same rule the operation applies (`lib/deadline-undo.ts`), so the button
+     * appears exactly where it would work. Undefined when it can't be.
+     * Whether THIS viewer may press it is the page's question, not this one.
+     */
+    undoBackTo?: string;
   }[];
   /**
    * The first date ever committed to, when it differs from the current target.
@@ -775,6 +783,8 @@ export async function getProjectBySlug(
       daysMoved: change.fromDate
         ? daysBetweenDays(change.fromDate, change.toDate)
         : 0,
+      undoBackTo:
+        undoRefusal(change, readStore()) === null ? change.fromDate : undefined,
     })),
     baselineTargetDate: baselineTargetDate(project.id),
     incompleteDescendants: descendantsOf(project.id)

@@ -716,6 +716,20 @@ rendering an update must iterate `entries` and label each with its project.
   button, and its timeline shows them as round dots beside the deliverable
   diamonds. Optional on create and editable afterwards — a session created
   club-wide is very often about work the organiser isn't on.
+
+  **Deleting a project unlinks its events; they stay on the calendar** (0061,
+  2026-12-03). It was ON DELETE CASCADE, so deleting a project deleted every
+  session linked to it, including other people's. The DATABASE does the
+  unlinking, deliberately: a PL may not edit somebody else's event, so
+  `deleteProject` clearing the link itself would fail on exactly the sessions
+  this keeps. Don't "tidy" it into the operation.
+- **Undoing a push-back erases it** (2026-12-03, the club's call). A PL or
+  Co-Lead can undo a deadline push-back and it leaves NO mark — the history row
+  and its notice go, and nobody is told. That reverses 0040's "a slip its author
+  can tidy away is worth nothing" on purpose, and `lib/deadline-undo.ts` is what
+  stops it reaching further: only a move LATER (so undo only ever brings a date
+  earlier and can't slip anything), only the most recent change to that date,
+  only while nothing else has moved it since, never on finished work.
 - **Invite-only events are Co-Lead only, deliberately.** An open calendar is
   the point of the feature — it exists so a member can plug into the club's
   work without asking — so every closed event subtracts from it. Don't widen

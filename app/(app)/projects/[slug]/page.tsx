@@ -47,7 +47,10 @@ import { EVENT_KIND_LABELS } from "@/lib/labels";
 import { ProjectBadges } from "@/components/ui/project-badges";
 import { SectionLabel } from "@/components/ui/section-label";
 import { StatTile } from "@/components/ui/stat-tile";
-import { PushDeadlineForm } from "@/components/forms/push-deadline";
+import {
+  PushDeadlineForm,
+  UndoPushBack,
+} from "@/components/forms/push-deadline";
 import { getProjectBySlug, type ProjectDetailView } from "@/lib/data/projects";
 import { getViewer } from "@/lib/data/viewer";
 import {
@@ -59,6 +62,7 @@ import { can, isLeadership } from "@/lib/permissions";
 import {
   daysBetweenDays,
   formatDay,
+  formatMoment,
   laterDay,
   todayInClubTime,
 } from "@/lib/dates";
@@ -172,6 +176,16 @@ export default async function ProjectDetailPage({
   const logReplies = await workLogRepliesFor(project.id);
 
   const mayManage = can.manageProject(viewer.actor, viewer.graph, project.id);
+  /*
+    Who may undo a push-back is who may make one: `manageProject` for the
+    project's own target, `manageDeliverables` for a deliverable's date. The
+    two rules agree today; asking each by name keeps them honest if they part.
+  */
+  const mayMoveDeliverableDates = can.manageDeliverables(
+    viewer.actor,
+    viewer.graph,
+    project.id
+  );
   const mayAssignRE = can.assignRE(viewer.actor, viewer.graph, project.id);
   /*
     Approving, as opposed to running the project.
@@ -786,7 +800,13 @@ export default async function ProjectDetailPage({
 
                     <ul className="mt-2 space-y-2.5">
                       {view.deadlineHistory.map(
-                        ({ change, actor, daysMoved, deliverableTitle }) => (
+                        ({
+                          change,
+                          actor,
+                          daysMoved,
+                          deliverableTitle,
+                          undoBackTo,
+                        }) => (
                           <li key={change.id} className="text-xs">
                             {/*
                               Which thing moved. Absent for the project's own
@@ -840,8 +860,30 @@ export default async function ProjectDetailPage({
                                 ? (actor.preferredName ?? actor.fullName)
                                 : "Someone"}
                               {" · "}
-                              {formatDay(change.changedAt)}
+                              {/*
+                                `formatMoment`, not `formatDay`: `changedAt` is
+                                an INSTANT, and `formatDay` reads the UTC date
+                                off it — so a push-back made at 9pm in the lab
+                                said it was made tomorrow. Seen while testing
+                                undo on 2026-12-03.
+                              */}
+                              {formatMoment(change.changedAt, {
+                                month: "short",
+                                day: "numeric",
+                              })}
                             </p>
+                            {undoBackTo &&
+                            (change.deliverableId
+                              ? mayMoveDeliverableDates
+                              : mayManage) ? (
+                              <div className="mt-1">
+                                <UndoPushBack
+                                  changeId={change.id}
+                                  backTo={undoBackTo}
+                                  today={view.today}
+                                />
+                              </div>
+                            ) : null}
                           </li>
                         )
                       )}

@@ -51,6 +51,7 @@ import {
 } from "../dependencies.ts";
 import { repeatProblem } from "../calendar/recurrence.ts";
 import { deletionBlockers, describeBlockers } from "../member-deletion.ts";
+import { movePhrase, noticeForChange, undoRefusal } from "../deadline-undo.ts";
 import { DEFAULT_EVENT_IMPORTANCE } from "../types.ts";
 import type {
   ArtifactKind,
@@ -1907,7 +1908,8 @@ export async function changeProjectDeadline(input: {
         id: newId("pn"),
         projectId: project.id,
         kind: "deadline_pushed",
-        body: `${who} moved ${project.name}'s target from ${fromDate} to ${newTarget} — ${days} day${days === 1 ? "" : "s"} later. Reason: ${reason}`,
+        // `movePhrase` is how `undoDeadlineChange` finds this notice again.
+        body: `${who} moved ${project.name}'s target ${movePhrase(fromDate, newTarget)}${days} day${days === 1 ? "" : "s"} later. Reason: ${reason}`,
         createdById: input.actorId,
         createdAt: `${input.today}T12:00:00.000Z`,
         notifiedMemberIds: audience,
@@ -2050,13 +2052,93 @@ export async function changeDeliverableDeadline(input: {
       id: newId("pn"),
       projectId: deliverable.projectId,
       kind: "deadline_pushed",
-      body: `${who} moved "${deliverable.title}" from ${fromDate} to ${newDue} — ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} ${later ? "later" : "earlier"}. Reason: ${reason}`,
+      // `movePhrase` is how `undoDeadlineChange` finds this notice again.
+      body: `${who} moved "${deliverable.title}" ${movePhrase(fromDate, newDue)}${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} ${later ? "later" : "earlier"}. Reason: ${reason}`,
       createdById: input.actorId,
       createdAt: `${input.today}T12:00:00.000Z`,
       notifiedMemberIds: [],
     });
 
     return ok(deliverable);
+  });
+}
+
+/**
+ * Undo the most recent push-back on a project's target or a deliverable's
+ * date, leaving no mark.
+ *
+ * The club's call on 2026-12-03: the date goes back, the history row goes, the
+ * notice it posted goes, and NOTHING is sent — the date only ever moves
+ * earlier here, and nobody needs telling that work will wrap up sooner. Which
+ * push-backs qualify, and why the rule is that narrow, is `lib/deadline-undo.ts`.
+ *
+ * Moving a date earlier can still collide with what happened in between —
+ * work dated after the old target, or a start date moved past it — so the
+ * project's target goes through the same checks the editor and push-back use.
+ * Undo must not produce a schedule either of them would refuse.
+ */
+export async function undoDeadlineChange(input: {
+  changeId: string;
+}): Promise<
+  Result<{ restoredTo: string; projectId: string; deliverableId?: string }>
+> {
+  type Undone = {
+    restoredTo: string;
+    projectId: string;
+    deliverableId?: string;
+  };
+
+  return guarded((store) => {
+    const change = store.projectDeadlineChanges.find(
+      (c) => c.id === input.changeId
+    );
+    if (!change) return fail<Undone>("That push-back is already gone.");
+
+    const refusal = undoRefusal(change, store);
+    if (refusal) return fail<Undone>(refusal);
+    // `undoRefusal` refuses a change with no `fromDate`, so this is set.
+    const restored = change.fromDate as string;
+
+    let deliverableTitle: string | undefined;
+    if (change.deliverableId) {
+      const deliverable = store.deliverables.find(
+        (d) => d.id === change.deliverableId
+      )!;
+      const clash = dueAfterProject(store, deliverable.projectId, restored);
+      if (clash) return fail<Undone>(clash);
+      deliverable.dueDate = restored;
+      deliverableTitle = deliverable.title;
+    } else {
+      const project = store.projects.find((p) => p.id === change.projectId)!;
+      const clash = targetDateClash(store, project, restored);
+      if (clash) return fail<Undone>(clash);
+      if (project.startDate && restored < project.startDate) {
+        return fail<Undone>(
+          `${project.name} starts ${project.startDate}, so it can't be due ${restored} again. Move the start date first.`
+        );
+      }
+      project.targetDate = restored;
+    }
+
+    const notice = noticeForChange(
+      change,
+      store.projectNotices,
+      deliverableTitle
+    );
+    store.projectDeadlineChanges = store.projectDeadlineChanges.filter(
+      (c) => c.id !== change.id
+    );
+    if (notice) {
+      store.projectNotices = store.projectNotices.filter(
+        (n) => n.id !== notice.id
+      );
+    }
+
+    return ok({
+      restoredTo: restored,
+      projectId: change.projectId,
+      deliverableId: change.deliverableId,
+    });
   });
 }
 
@@ -3029,8 +3111,10 @@ export async function deleteProject(
     /*
       The deadline history goes with the project.
 
-      It is append-only while the project lives — nothing in the app edits or
-      removes a single row, because a slip its author can tidy away is worth
+      It is append-only while the project lives, with ONE exception the club
+      chose on 2026-12-03: undoing the most recent push-back removes that row
+      (`undoDeadlineChange`, rules in `lib/deadline-undo.ts`). Nothing else
+      edits or removes a row, because a slip its author can tidy away is worth
       nothing — but there is no project left to hold a schedule for. Matches the
       `on delete cascade` in migration 0040, and `lib/data/rls.test.ts` checks
       the DELETE policy exists to make the cascade reachable.

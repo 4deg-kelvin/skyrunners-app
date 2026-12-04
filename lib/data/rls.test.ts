@@ -227,3 +227,25 @@ describe("members can do the member-facing things", () => {
     );
   });
 });
+
+describe("what deleting a project takes with it", () => {
+  const sql = allMigrationSql();
+
+  test("its calendar events stay on the calendar, unlinked", () => {
+    /*
+      The club's call, 2026-12-03. `events.project_id` was ON DELETE CASCADE,
+      so deleting a project deleted every session linked to it, including ones
+      somebody else organised. 0061 makes it SET NULL — and it has to be the
+      DATABASE that does it, because a PL may not edit somebody else's event,
+      so the app clearing the link itself would make the delete fail on exactly
+      the sessions this keeps. The last definition is the one in force.
+    */
+    const defs = [
+      ...sql.matchAll(
+        /add constraint events_project_id_fkey\s+foreign key \(project_id\) references projects \(id\) on delete (set null|cascade|restrict)/g
+      ),
+    ].map((m) => m[1]);
+    assert.ok(defs.length > 0, "0061 should redefine events_project_id_fkey");
+    assert.equal(defs[defs.length - 1], "set null");
+  });
+});

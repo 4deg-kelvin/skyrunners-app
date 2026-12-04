@@ -3,10 +3,11 @@
 import { useState } from "react";
 import { CalendarClock, X } from "lucide-react";
 
-import { ActionForm } from "./action-form";
+import { ActionButton, ActionForm } from "./action-form";
 import {
   pushDeadlineAction,
   pushDeliverableDeadlineAction,
+  undoDeadlineChangeAction,
 } from "@/lib/actions";
 import { addDays, formatDay } from "@/lib/dates";
 
@@ -211,5 +212,65 @@ export function PushDeadlineForm({
         </label>
       </ActionForm>
     </div>
+  );
+}
+
+/**
+ * Undo the most recent push-back, from the history entry it made.
+ *
+ * On the entry rather than beside "Push back deadline", because the entry is
+ * where you can see what you're undoing — the dates, the reason, who did it.
+ * Only rendered where the operation would accept it (`undoBackTo` in the view
+ * model), so it is never a button that answers "no".
+ *
+ * It asks once, briefly. Pushing back has a reason to type, which is a pause in
+ * itself; this is one tap, and the tap erases a record, so a stray one gets a
+ * second chance.
+ */
+export function UndoPushBack({
+  changeId,
+  backTo,
+  today,
+}: {
+  changeId: string;
+  /** The date it goes back to. */
+  backTo: string;
+  /** `YYYY-MM-DD`, from the server, so the overdue hint can't disagree with it. */
+  today: string;
+}) {
+  const [confirming, setConfirming] = useState(false);
+
+  if (!confirming) {
+    return (
+      <button
+        onClick={() => setConfirming(true)}
+        className="text-ink-muted hover:text-cardinal-600 text-xs font-semibold transition-colors"
+      >
+        Undo
+      </button>
+    );
+  }
+
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <span className="text-ink text-xs">
+        Back to {formatDay(backTo)}
+        {/* Compared as strings — both are `YYYY-MM-DD`. See `lib/dates.ts`. */}
+        {backTo < today ? ", which has passed, so it'll show overdue" : ""}?
+      </span>
+      <ActionButton
+        action={undoDeadlineChangeAction}
+        fields={{ changeId }}
+        label="Yes, undo"
+        pendingLabel="Undoing…"
+        tone="quiet"
+      />
+      <button
+        onClick={() => setConfirming(false)}
+        className="text-ink-muted hover:text-ink text-xs font-semibold"
+      >
+        Keep
+      </button>
+    </span>
   );
 }

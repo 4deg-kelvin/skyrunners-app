@@ -1560,14 +1560,30 @@ async function pushDeliverableDeadlineAction$impl(
   formData: FormData
 ): Promise<ActionResult> {
   const viewer = await getViewer();
-  const projectId = String(formData.get("projectId") ?? "");
+  const deliverableId = String(formData.get("deliverableId") ?? "");
+
+  /*
+    The project comes from the DELIVERABLE, never from the form.
+
+    This used to check permission against a `projectId` the browser sent and
+    then move whichever `deliverableId` it sent, with nothing tying the two
+    together — so a PL of one project could name it and move a deliverable on
+    another. Postgres refused that in live mode (both writes are scoped by the
+    deliverable's real project), but a check the app relies on the database to
+    finish is not a check. Found 2026-12-03 while building undo, which has the
+    same shape and does the same lookup.
+  */
+  const projectId = projectIdOfDeliverable(deliverableId);
+  if (!projectId) {
+    return { ok: false, error: "That deliverable no longer exists." };
+  }
 
   if (!can.manageDeliverables(viewer.actor, viewer.graph, projectId)) {
     return denied("push back this deadline");
   }
 
   const result = await ops.changeDeliverableDeadline({
-    deliverableId: String(formData.get("deliverableId") ?? ""),
+    deliverableId,
     dueDate: String(formData.get("dueDate") ?? ""),
     reason: String(formData.get("reason") ?? ""),
     actorId: viewer.member.id,
@@ -1580,6 +1596,44 @@ async function pushDeliverableDeadlineAction$impl(
     result.ok
       ? `Moved to ${result.value.dueDate}. The old date stays on the record.`
       : ""
+  );
+}
+
+/**
+ * Undo the most recent push-back on a project's target or a deliverable's
+ * date, leaving no mark — the club's call on 2026-12-03. Which ones qualify is
+ * `lib/deadline-undo.ts`.
+ *
+ * Same right as pushing back, because undoing is part of running the schedule:
+ * `manageProject` for the project's own target, `manageDeliverables` for a
+ * deliverable's date — PLs of the project or above, and Co-Leads.
+ *
+ * The push-back is looked up HERE and its project taken from the row itself,
+ * never from the form: an id alone says nothing about which project it is on,
+ * and checking a project the browser named would let a PL of one project undo
+ * another's.
+ */
+async function undoDeadlineChangeAction$impl(
+  formData: FormData
+): Promise<ActionResult> {
+  const viewer = await getViewer();
+  const changeId = String(formData.get("changeId") ?? "");
+
+  const change = readStore().projectDeadlineChanges.find(
+    (c) => c.id === changeId
+  );
+  if (!change) return { ok: false, error: "That push-back is already gone." };
+
+  const allowed = change.deliverableId
+    ? can.manageDeliverables(viewer.actor, viewer.graph, change.projectId)
+    : can.manageProject(viewer.actor, viewer.graph, change.projectId);
+  if (!allowed) return denied("undo this push-back");
+
+  const result = await ops.undoDeadlineChange({ changeId });
+  if (result.ok) refresh();
+  return toResult(
+    result,
+    result.ok ? `Undone — back to ${formatDay(result.value.restoredTo)}.` : ""
   );
 }
 
@@ -3509,6 +3563,12 @@ export async function pushDeliverableDeadlineAction(
   formData: FormData
 ): Promise<ActionResult> {
   return withRequestStore(() => pushDeliverableDeadlineAction$impl(formData));
+}
+
+export async function undoDeadlineChangeAction(
+  formData: FormData
+): Promise<ActionResult> {
+  return withRequestStore(() => undoDeadlineChangeAction$impl(formData));
 }
 
 export async function pushDeadlineAction(

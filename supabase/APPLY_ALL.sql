@@ -10,7 +10,7 @@
 --
 -- Afterwards, verify from the repo with:  npm run db:check
 --
--- Sources: 0001_core_schema.sql, 0002_deliverables_terms_commitment.sql, 0003_join_requests.sql, 0004_rls_policies.sql, 0005_profile_provisioning.sql, 0006_bootstrap_co_lead.sql, 0007_updates_artifacts_events.sql, 0008_migration_ledger_and_review_rls.sql, 0009_deliverable_signoff.sql, 0010_deliverable_signoff_columns.sql, 0011_second_co_lead.sql, 0012_capture_google_avatar.sql, 0013_write_gaps.sql, 0014_division_archive_and_project_notices.sql, 0015_help_requests.sql, 0016_update_entry_responses.sql, 0017_trainings_and_access.sql, 0018_calendar.sql, 0019_profile_delete_policy.sql, 0020_commitment_tiers.sql, 0021_backfill_project_start_dates.sql, 0022_delete_cascade_policies.sql, 0023_re_paused_notice.sql, 0024_event_rsvp_policies.sql, 0025_discord_user_id.sql, 0026_discord_verified.sql, 0027_checkin_reminders.sql, 0028_deliverable_todos.sql, 0029_checkin_late_notice.sql, 0030_discord_invite_url.sql, 0031_advisor_role.sql, 0032_project_advisors.sql, 0033_member_requests.sql, 0034_artifact_write_policies.sql, 0035_storage_buckets.sql, 0036_mcp_tokens.sql, 0037_daily_digest.sql, 0038_guide_blocks.sql, 0039_remove_hours.sql, 0040_deadline_changes.sql, 0041_calendar_feeds.sql, 0042_deliverable_deadline_changes.sql, 0043_recurring_events.sql, 0044_advisor_profiles.sql, 0045_work_log_replies.sql, 0046_catalogue_verifiers.sql, 0047_reporting_chain_comments.sql, 0048_views_respect_rls.sql, 0049_fix_work_logs_policy.sql, 0050_no_private_notes.sql, 0051_profile_write_guards.sql, 0052_inherited_project_authority.sql, 0053_rsvp_write_guard.sql, 0054_profiles_skills_default.sql, 0055_dependencies.sql, 0056_project_may_wait_on_deliverable.sql, 0057_project_milestones.sql, 0058_delete_orphaned_login.sql, 0059_login_cleanup_not_anon.sql, 0060_pls_can_delete_projects.sql
+-- Sources: 0001_core_schema.sql, 0002_deliverables_terms_commitment.sql, 0003_join_requests.sql, 0004_rls_policies.sql, 0005_profile_provisioning.sql, 0006_bootstrap_co_lead.sql, 0007_updates_artifacts_events.sql, 0008_migration_ledger_and_review_rls.sql, 0009_deliverable_signoff.sql, 0010_deliverable_signoff_columns.sql, 0011_second_co_lead.sql, 0012_capture_google_avatar.sql, 0013_write_gaps.sql, 0014_division_archive_and_project_notices.sql, 0015_help_requests.sql, 0016_update_entry_responses.sql, 0017_trainings_and_access.sql, 0018_calendar.sql, 0019_profile_delete_policy.sql, 0020_commitment_tiers.sql, 0021_backfill_project_start_dates.sql, 0022_delete_cascade_policies.sql, 0023_re_paused_notice.sql, 0024_event_rsvp_policies.sql, 0025_discord_user_id.sql, 0026_discord_verified.sql, 0027_checkin_reminders.sql, 0028_deliverable_todos.sql, 0029_checkin_late_notice.sql, 0030_discord_invite_url.sql, 0031_advisor_role.sql, 0032_project_advisors.sql, 0033_member_requests.sql, 0034_artifact_write_policies.sql, 0035_storage_buckets.sql, 0036_mcp_tokens.sql, 0037_daily_digest.sql, 0038_guide_blocks.sql, 0039_remove_hours.sql, 0040_deadline_changes.sql, 0041_calendar_feeds.sql, 0042_deliverable_deadline_changes.sql, 0043_recurring_events.sql, 0044_advisor_profiles.sql, 0045_work_log_replies.sql, 0046_catalogue_verifiers.sql, 0047_reporting_chain_comments.sql, 0048_views_respect_rls.sql, 0049_fix_work_logs_policy.sql, 0050_no_private_notes.sql, 0051_profile_write_guards.sql, 0052_inherited_project_authority.sql, 0053_rsvp_write_guard.sql, 0054_profiles_skills_default.sql, 0055_dependencies.sql, 0056_project_may_wait_on_deliverable.sql, 0057_project_milestones.sql, 0058_delete_orphaned_login.sql, 0059_login_cleanup_not_anon.sql, 0060_pls_can_delete_projects.sql, 0061_events_outlive_their_project.sql
 
 
 -- ==========================================================================
@@ -6814,4 +6814,60 @@ on conflict (version) do nothing;
 
 -- ==========================================================================
 -- END 0060_pls_can_delete_projects.sql
+-- ==========================================================================
+
+
+-- ==========================================================================
+-- BEGIN 0061_events_outlive_their_project.sql
+-- ==========================================================================
+
+-- ===========================================================================
+-- 0061 — deleting a project unlinks its calendar events instead of deleting them
+-- ===========================================================================
+--
+-- The club's call, 2026-12-03: "just make it so it unlinks to the project, but
+-- stays in the calendar."
+--
+-- `events.project_id` was ON DELETE CASCADE, so deleting a project silently
+-- deleted every session linked to it — including ones somebody else organised.
+-- That was always at odds with how the link is meant to work (CLAUDE.md: the
+-- link is optional and editable, and "a session created club-wide is very often
+-- about work the organiser isn't on"), and since 0060 any PL of a project can
+-- trigger it, not only a Co-Lead.
+--
+-- Measured against production in a rolled-back transaction, as a member who is
+-- PL of the parent deleting their sub-project, with a session a Co-Lead had
+-- organised linked to it:
+--
+--     cascade (before):   project deleted = 1, session still there = 0
+--     set null (after):   project deleted = 1, session still there = 1, unlinked
+--
+-- WHY THE DATABASE DOES THE UNLINKING, NOT THE APP
+--
+-- The obvious alternative is for `deleteProject` to clear `projectId` on each
+-- event itself. That would send an UPDATE per event as the PL, and a PL may
+-- not edit somebody else's event — `events_update` is creator-or-leadership,
+-- and the RSVP guard refuses anything but attendance — so the delete would
+-- fail on exactly the sessions this exists to keep. A referential action runs
+-- as the table owner, which `events_rsvp_only_touches_attendance` exempts on
+-- its first line, so the unlink always lands. The measurement above includes
+-- that trigger.
+--
+-- Demo mode has no foreign keys, so an event there keeps pointing at the
+-- deleted project. Every reader already resolves the project with a lookup and
+-- renders nothing when it misses, which is the same as unlinked.
+-- ===========================================================================
+
+alter table events drop constraint if exists events_project_id_fkey;
+alter table events
+  add constraint events_project_id_fkey
+  foreign key (project_id) references projects (id) on delete set null;
+
+insert into schema_migrations (version)
+values ('0061_events_outlive_their_project')
+on conflict (version) do nothing;
+
+
+-- ==========================================================================
+-- END 0061_events_outlive_their_project.sql
 -- ==========================================================================
